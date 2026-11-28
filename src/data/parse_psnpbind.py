@@ -28,6 +28,11 @@ ARCH = ROOT / "data" / "raw" / "psnpbind"
 INTERIM = ROOT / "data" / "interim" / "psnpbind"
 PROC = ROOT / "data" / "processed"
 
+# Plausible range for a best-pose Vina score (kcal/mol). Positive or near-zero
+# scores come from steric clashes / failed dockings and are not real binding.
+VINA_MIN, VINA_MAX = -15.0, -1.0
+DDG_MAX = 3.0   # |score_variant - score_WT| above this is treated as a clash artifact
+
 THREE2ONE = {
     "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q",
     "GLU": "E", "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K",
@@ -139,6 +144,11 @@ def merge_all():
         mt = sc[sc["variant"] != "WT"].rename(columns={"vina_score": "score_variant"})
         pairs = mt.merge(wt, on="ligand", how="inner").merge(var, on="variant", how="left")
         pairs["ddg_vina"] = (pairs["score_variant"] - pairs["score_wt"]).round(3)
+        pairs["pair_ok"] = (
+            pairs["score_variant"].between(VINA_MIN, VINA_MAX)
+            & pairs["score_wt"].between(VINA_MIN, VINA_MAX)
+            & (pairs["ddg_vina"].abs() <= DDG_MAX)
+        )
         all_pairs.append(pairs)
 
     if not all_scores:
@@ -146,6 +156,7 @@ def merge_all():
         return
     PROC.mkdir(parents=True, exist_ok=True)
     scores = pd.concat(all_scores, ignore_index=True)
+    scores["score_ok"] = scores["vina_score"].between(VINA_MIN, VINA_MAX)
     pairs = pd.concat(all_pairs, ignore_index=True)
     scores.to_csv(PROC / "psnpbind_scores.csv", index=False)
     pairs.to_csv(PROC / "psnpbind_ddg.csv", index=False)
@@ -156,8 +167,14 @@ def merge_all():
     print(f"variant-vs-WT pairs:           {len(pairs)}")
     print(f"  single-point variants:       {int((pairs['n_mutations'] == 1).sum())}")
     print(f"  multi-point variants:        {int((pairs['n_mutations'] > 1).sum())}")
-    print("Vina score (kcal/mol):\n", scores["vina_score"].describe().round(2).to_string())
-    print("ddg_vina (kcal/mol):\n", pairs["ddg_vina"].describe().round(2).to_string())
+    bad_s = int((~scores["score_ok"]).sum())
+    print(f"scores outside [{VINA_MIN}, {VINA_MAX}]:  {bad_s} ({bad_s / len(scores):.2%})")
+    print(f"pairs failing filters:          {int((~pairs['pair_ok']).sum())} "
+          f"({(~pairs['pair_ok']).mean():.2%})   kept: {int(pairs['pair_ok'].sum())}")
+    ok_s, ok_p = scores[scores["score_ok"]], pairs[pairs["pair_ok"]]
+    print("Vina score, valid only (kcal/mol):\n", ok_s["vina_score"].describe().round(2).to_string())
+    print("ddg_vina, valid pairs only (kcal/mol):\n", ok_p["ddg_vina"].describe().round(2).to_string())
+    print("valid pairs per target (top 5):", ok_p["target"].value_counts().head(5).to_dict())
     print(f"saved -> {PROC / 'psnpbind_scores.csv'}\n         {PROC / 'psnpbind_ddg.csv'}")
 
 
