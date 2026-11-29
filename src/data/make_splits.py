@@ -1,17 +1,10 @@
 """
-Run after build_labels.py, from the project root:
-    python src/data/make_splits.py
-
-Outputs (data/processed/):
-    platinum_split.csv   adds: random_split, grouped_split, cv_fold
-    pdbbind_split.csv    adds: split  (random for now, see note)
-
-Platinum is split two ways, as promised in the proposal:
-  * random_split  - rows shuffled (optimistic, leaks protein families)
-  * grouped_split - every protein (UniProt) lands in exactly ONE of
-                    train/val/test (the honest estimate)
-  * cv_fold       - 5-fold GroupKFold over proteins
+Run: python src/data/make_splits.py
+Outputs:
+platinum_split.csv   adds: random_split, grouped_split, cv_fold
+pdbbind_split.csv    adds: split  (random for now, see note)
 """
+
 from pathlib import Path
 
 import numpy as np

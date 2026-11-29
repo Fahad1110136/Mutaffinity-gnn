@@ -1,23 +1,3 @@
-"""
-The three graphs of a complex are processed in parallel, inside one
-heterogeneous message-passing layer:
-
-    protein graph       residue --near-->     residue     (GCN in layer 1, GAT after)
-    ligand graph        atom    --bond-->     atom        (GCN in layer 1, GAT after)
-    interaction graph   residue <--contacts-> atom        (GAT, typed contact edges)
-
-Their outputs are then combined into one pooled representation:
-
-    [ mean over pocket residues | mean over ligand atoms |
-      embedding of the mutated residue(s) | raw mutation features ]  ->  MLP  ->  ddG
-
-The mutated residue is read out directly, so the mutation signal does not depend on
-message passing reaching the ligand (about 6% of Platinum mutations are too far away).
-Convention: ddG > 0 means the mutation weakens binding.
-
-Two heads share one encoder: `affinity_head` (pre-training on PDBbind, no mutation) and
-`head` (ddG fine-tuning on Platinum).
-"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -101,13 +81,17 @@ class MutAffinityGNN(nn.Module):
         """task: 'ddg' (mutation effect) or 'affinity' (absolute binding, pre-training)."""
         h = self.encode(data)
         res, atom = h["residue"], h["atom"]
-        b_res, b_atom, n = data["residue"].batch, data["atom"].batch, data.num_graphs
+        b_res, b_atom = data["residue"].batch, data["atom"].batch
+        n = int(b_res.max()) + 1
 
         pool_res = scatter(res, b_res, dim=0, dim_size=n, reduce="mean")
         pool_atom = scatter(atom, b_atom, dim=0, dim_size=n, reduce="mean")
 
         x = data["residue"].x
-        w = (x[:, MUT_FLAG_COL] > 0.5).float().unsqueeze(1)          # mutated residue nodes
+        mask = getattr(data["residue"], "mut_mask", None)         # explicit mask (explainers)
+        if mask is None:
+            mask = x[:, MUT_FLAG_COL] > 0.5
+        w = mask.float().unsqueeze(1)                                 # mutated residue nodes
         cnt = scatter(w, b_res, dim=0, dim_size=n, reduce="sum").clamp(min=1.0)
         pool_mut = scatter(res * w, b_res, dim=0, dim_size=n, reduce="sum") / cnt
         mut_raw = scatter(x[:, MUT_SLICE] * w, b_res, dim=0, dim_size=n, reduce="sum") / cnt

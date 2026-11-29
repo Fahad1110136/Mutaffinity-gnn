@@ -1,12 +1,8 @@
 """
-    python src/training/baseline_gbm.py
-
-Uses exactly the same 5 grouped CV folds as the GNN. It answers: how much of the ddG
-signal is already in simple descriptors of the mutation, its environment and the ligand?
-Also prints which descriptors matter (useful for the report).
-
+Run: python src/training/baseline_gbm.py
 Outputs: results/ddg_cv_predictions_gbm.csv, results/ddg_cv_predictions_rf.csv
 """
+
 import sys
 from pathlib import Path
 
@@ -16,7 +12,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegresso
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from training.common import load_graphs, metrics  # noqa: E402
+from training.common import apply_folds, load_graphs, metrics  # noqa: E402
 
 GRAPHS = ROOT / "data" / "processed" / "graphs" / "platinum_graphs.pt"
 AA = "ACDEFGHIKLMNPQRSTVWY"
@@ -57,9 +53,15 @@ def make_models():
     }
 
 
-def main():
-    graphs = load_graphs(GRAPHS)
+def main(folds="uniprot", wt_affinity=False):
+    suffix = ("_wt" if wt_affinity else "") + ("_hom" if folds == "homology" else "")
+    graphs = apply_folds(load_graphs(GRAPHS), folds)
+    names = NAMES
     X = np.array([describe(g) for g in graphs])
+    if wt_affinity:        # wild-type affinity of the complex, a feature of mCSM-lig (unit-free: log10)
+        k_wt = pd.read_csv(ROOT / "data" / "processed" / "platinum_split.csv")["k_wt"]
+        X = np.c_[X, np.log10([float(k_wt.loc[int(g.row)]) for g in graphs])]
+        names = NAMES + ["log10_k_wt"]
     y = np.array([float(g.y) for g in graphs])
     fold = np.array([int(g.cv_fold) for g in graphs])
     print(f"{len(graphs)} graphs, {X.shape[1]} descriptors, folds {sorted(set(fold))}")
@@ -73,26 +75,31 @@ def main():
             m = metrics(y[te], p)
             base = float(np.sqrt(np.mean((y[te] - y[tr].mean()) ** 2)))
             per.append({**m, "base": base})
-            print(f"[{name}] fold {k}: n={te.sum():3d}  RMSE {m['rmse']:.3f} (baseline {base:.3f})  "
+            print(f"[{name}{suffix}] fold {k}: n={te.sum():3d}  RMSE {m['rmse']:.3f} (baseline {base:.3f})  "
                   f"Pearson {m['pearson']:.3f}  Spearman {m['spearman']:.3f}")
             for i, pp in zip(np.where(te)[0], p):
                 g = graphs[i]
                 rows.append({"fold": k, "row": g.row, "pdb_id": g.pdb_id, "mutation": g.mutation,
                              "group": g.group, "y_true": y[i], "y_pred": pp})
         pf = pd.DataFrame(per)
-        print(f"=== {name}: RMSE {pf['rmse'].mean():.3f} +/- {pf['rmse'].std():.3f} "
+        print(f"=== {name}{suffix}: RMSE {pf['rmse'].mean():.3f} +/- {pf['rmse'].std():.3f} "
               f"(baseline {pf['base'].mean():.3f})  Pearson {pf['pearson'].mean():.3f} +/- "
               f"{pf['pearson'].std():.3f}  Spearman {pf['spearman'].mean():.3f}\n")
-        out = ROOT / "results" / f"ddg_cv_predictions_{name}.csv"
+        out = ROOT / "results" / f"ddg_cv_predictions_{name}{suffix}.csv"
         out.parent.mkdir(parents=True, exist_ok=True)
         pd.DataFrame(rows).to_csv(out, index=False)
 
     rf = make_models()["rf"]().fit(X, y)
-    imp = pd.Series(rf.feature_importances_, index=NAMES).sort_values(ascending=False)
+    imp = pd.Series(rf.feature_importances_, index=names).sort_values(ascending=False)
     print("most informative descriptors (random forest, fitted on all data):")
     for n, v in imp.head(12).items():
         print(f"  {n:28s} {v:.3f}")
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--folds", default="uniprot", choices=["uniprot", "homology"])
+    ap.add_argument("--wt-affinity", action="store_true", help="add log10 of the wild-type constant as a feature")
+    a = ap.parse_args()
+    main(a.folds, a.wt_affinity)

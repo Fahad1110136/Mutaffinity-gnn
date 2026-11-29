@@ -1,16 +1,13 @@
-"""Train / evaluate the ddG model on the Platinum graphs.
-
-    python src/training/train_ddg.py --overfit 10                 # sanity check
-    python src/training/train_ddg.py                              # one grouped split
-    python src/training/train_ddg.py --cv                         # 5-fold grouped CV (stable numbers)
-    python src/training/train_ddg.py --cv --pretrained results/checkpoints/pretrain_affinity.pt
-
-`--pretrained` loads the encoder from pre-training (the ddG head starts fresh).
-Compare runs by their CV numbers: a single 74-graph split is too noisy.
-
-Outputs: results/checkpoints/ddg_<tag>_<split>.pt, results/ddg_predictions_<tag>_<split>.csv
-         results/ddg_cv_predictions_<tag>.csv
 """
+Run:
+python src/training/train_ddg.py --overfit 10                 # sanity check
+python src/training/train_ddg.py                              # one grouped split
+python src/training/train_ddg.py --cv                         # 5-fold grouped CV (stable numbers)
+python src/training/train_ddg.py --cv --pretrained results/checkpoints/pretrain_affinity.pt
+Outputs: 
+results/checkpoints/ddg_<tag>_<split>.pt, results/ddg_predictions_<tag>_<split>.csv, results/ddg_cv_predictions_<tag>.csv
+"""
+
 import argparse
 import copy
 import os
@@ -27,7 +24,7 @@ from torch_geometric.loader import DataLoader
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from models.mutaffinity import MutAffinityGNN  # noqa: E402
-from training.common import fmt, load_graphs, metrics, predict  # noqa: E402
+from training.common import apply_folds, fmt, load_graphs, metrics, predict  # noqa: E402
 
 GRAPHS = ROOT / "data" / "processed" / "graphs" / "platinum_graphs.pt"
 
@@ -125,6 +122,13 @@ def parse_args(argv=None):
                     help="ddG head input: pocket+ligand+mutation (full) or mutation-centred only")
     ap.add_argument("--split", default="grouped_split", choices=["grouped_split", "random_split"])
     ap.add_argument("--cv", action="store_true", help="5-fold grouped cross-validation")
+    ap.add_argument("--folds", default="uniprot", choices=["uniprot", "homology"],
+                    help="CV folds: grouped by UniProt id, or by sequence-homology cluster (stricter)")
+    ap.add_argument("--final", action="store_true",
+                    help="train on all graphs (10%% random val for early stopping); checkpoint for explanations")
+    ap.add_argument("--exclude-group", nargs="+", help="with --final: hold these protein group ids out entirely")
+    ap.add_argument("--exclude-protein", help="with --final: hold out every protein whose name matches this "
+                                              "regex (case-insensitive), e.g. protease")
     ap.add_argument("--pretrained", help="checkpoint from pretrain.py")
     ap.add_argument("--tag", help="name for output files (default: scratch / pretrained)")
     ap.add_argument("--overfit", type=int, default=0, help="train on the first N graphs only")
@@ -140,6 +144,8 @@ def parse_args(argv=None):
     args = ap.parse_args(argv)
     args.tag = args.tag or (("pretrained" if args.pretrained else "scratch")
                             + ("_mut" if args.readout == "mut" else ""))
+    if args.folds == "homology" and not args.tag.endswith("_hom"):
+        args.tag += "_hom"
     return args
 
 
@@ -150,7 +156,7 @@ def main(argv=None):
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     torch.set_num_threads(max(1, os.cpu_count() or 1))
-    graphs = load_graphs(GRAPHS)
+    graphs = apply_folds(load_graphs(GRAPHS), args.folds if args.cv else "uniprot")
     print(f"loaded {len(graphs)} graphs | run: {tag}")
 
     # ---------------------------------------------------------------- overfit sanity check
@@ -177,6 +183,44 @@ def main(argv=None):
         rmse = metrics(*predict(model, loader, y_mean, y_std))["rmse"]
         print("PASS: the pipeline can fit data" if rmse < 0.1 * max(y.std(), 1e-6) + 0.05
               else "FAIL: could not memorise a handful of graphs, something is wrong")
+        return
+
+    # ---------------------------------------------------------------- final model for explanations
+    if args.final:
+        excl = set()
+        if args.exclude_group or args.exclude_protein:
+            plat = pd.read_csv(ROOT / "data" / "processed" / "platinum_split.csv")
+            if args.exclude_group:
+                excl |= set(plat.index[plat["group"].isin(args.exclude_group)])
+            if args.exclude_protein:
+                excl |= set(plat.index[plat["protein"].str.contains(args.exclude_protein, case=False,
+                                                                    na=False, regex=True)])
+        held = [g for g in graphs if int(g.row) in excl]
+        pool = [g for g in graphs if int(g.row) not in excl]
+        if excl:
+            if not held:
+                sys.exit("nothing matched the exclusion; check the group id / regex")
+            m = plat.loc[sorted({int(g.row) for g in held})]
+            print(f"held out {len(held)} graphs:")
+            print(m.groupby(["group", "protein", "ligand_id"]).size().rename("n").to_string())
+        idx = np.random.default_rng(args.seed).permutation(len(pool))
+        n_val = max(1, len(pool) // 10)
+        val, train = [pool[i] for i in idx[:n_val]], [pool[i] for i in idx[n_val:]]
+        model, y_mean, y_std = fit(train, val, args)
+        suffix = ""
+        if excl:
+            slug = "-".join(args.exclude_group) if args.exclude_group else ""
+            if args.exclude_protein:
+                slug = (slug + "-" if slug else "") + "".join(c for c in args.exclude_protein if c.isalnum())[:20]
+            suffix = f"_without_{slug}"
+        ckpt = ROOT / "results" / "checkpoints" / f"ddg_{tag}_final{suffix}.pt"
+        ckpt.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"state": model.state_dict(), "y_mean": y_mean, "y_std": y_std, "args": vars(args),
+                    "excluded_rows": sorted(int(r) for r in excl)}, ckpt)
+        print(f"saved -> {ckpt}")
+        if held:
+            yt, yp = predict(model, DataLoader(held, batch_size=128), y_mean, y_std)
+            print(f"held-out family (n={len(held)}):", fmt(metrics(yt, yp)))
         return
 
     # ---------------------------------------------------------------- 5-fold grouped CV

@@ -1,14 +1,14 @@
 """
-    python src/graphs/build_platinum.py --example 2IEN --plot   # one complex + figure
-    python src/graphs/build_platinum.py                         # all rows
-
+Run: 
+python src/graphs/build_platinum.py --example 2IEN --plot   # one complex + figure
+python src/graphs/build_platinum.py                         # all rows
 Reads : data/processed/platinum_split.csv, platinum_structure_qc.csv
-Writes: data/processed/graphs/platinum_graphs.pt   (list of PyG HeteroData)
-        data/processed/graphs/platinum_graphs_index.csv
-        results/figures/example_<pdb>_<mutation>.png   (with --plot)
-
-Load later with:  graphs = torch.load(path, weights_only=False)
+Outputs:
+data/processed/graphs/platinum_graphs.pt   (list of PyG HeteroData)
+data/processed/graphs/platinum_graphs_index.csv
+results/figures/example_<pdb>_<mutation>.png   (with --plot)
 """
+
 import argparse
 import sys
 from pathlib import Path

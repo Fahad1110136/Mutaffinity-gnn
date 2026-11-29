@@ -1,17 +1,3 @@
-"""
-Three graphs per complex (as in the proposal):
-  * protein graph      nodes = pocket residues (+ mutated residue and its neighbours)
-                       edges = CA-CA <= 8 A
-  * ligand graph       nodes = heavy atoms, edges = covalent bonds (RDKit)
-  * interaction graph  residue -> ligand-atom contact edges (<= 4.5 A) typed as
-                       hydrogen bond / ionic / hydrophobic / other contact
-
-Mutation information is written onto the mutated residue node (the node
-identity always encodes the WILD-TYPE residue, even when the structure is the
-mutant one), as described in the proposal.
-
-Everything except `to_hetero` is NumPy/RDKit only.
-"""
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -317,6 +303,15 @@ def ligand_edges(mol, known):
 
 
 # ============================================================ residues
+def mutation_block(wt, mt):
+    """23-d mutation descriptor: one-hot(new residue) + change in hydropathy, volume, charge."""
+    v = np.zeros(23)
+    if wt in AA_IDX and mt in AA_IDX:
+        v[AA_IDX[mt]] = 1
+        v[20:] = [(KD[mt] - KD[wt]) / 9, (VOL[mt] - VOL[wt]) / 170, (CHG[mt] - CHG[wt]) / 2]
+    return v
+
+
 def residue_features(prot, sel, mutated, min_d, mut):
     """Node feature matrix for the selected residues (RES_DIM columns)."""
     rows = []
@@ -329,11 +324,7 @@ def residue_features(prot, sel, mutated, min_d, mut):
         ss[prot.ss[ri]] = 1
         props = [KD.get(aa, 0) / 4.5, VOL.get(aa, 130) / 230, CHG.get(aa, 0),
                  float(aa in AROMATIC), float(aa in POLAR)]
-        mvec = np.zeros(23)
-        if flagged and mut and mut["wt_aa"] in AA_IDX and mut["mt_aa"] in AA_IDX:
-            w, m = mut["wt_aa"], mut["mt_aa"]
-            mvec[AA_IDX[m]] = 1
-            mvec[20:] = [(KD[m] - KD[w]) / 9, (VOL[m] - VOL[w]) / 170, (CHG[m] - CHG[w]) / 2]
+        mvec = mutation_block(mut["wt_aa"], mut["mt_aa"]) if (flagged and mut) else np.zeros(23)
         rows.append(np.concatenate([oh, [prot.rel_sasa[ri]], ss, props,
                                     [min(min_d[ri] / 10, 2.0)], [float(flagged)], mvec]))
     return np.array(rows, dtype=np.float32)
@@ -441,6 +432,9 @@ def build_graph_from_mol(prot, mol, known, how, lig_xyz, mutated_all=(), mutatio
         "bond_index": lb_idx, "bond_attr": lb_attr,
         "contact_index": ct_idx, "contact_attr": ct_attr,
         "mut_nodes": np.array(mut_nodes, dtype=np.int64),
+        "res_index": np.array(sel, dtype=np.int64),
+        "res_label": np.array([f"{prot.keys[ri][0].strip() or '_'}:{prot.aa[ri]}"
+                               f"{prot.keys[ri][1]}{prot.keys[ri][2]}" for ri in sel]),
     }
     info = {
         "n_res": len(sel), "n_atoms": mol.GetNumAtoms(), "n_rr_edges": rr_attr.shape[0],
@@ -473,6 +467,9 @@ def to_hetero(g, y=None, **meta):
     d["atom", "rev_contacts", "residue"].edge_index = t(np.ascontiguousarray(g["contact_index"][::-1]))
     d["atom", "rev_contacts", "residue"].edge_attr = t(g["contact_attr"])
     d.mut_index = t(g["mut_nodes"])
+    d["residue"].mut_mask = t((g["res_x"][:, 31] > 0.5))
+    if "res_label" in g:
+        d.res_label = [str(x) for x in g["res_label"]]
     if y is not None:
         d.y = torch.tensor([float(y)], dtype=torch.float32)
     for k, v in meta.items():

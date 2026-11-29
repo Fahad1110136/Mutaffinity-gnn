@@ -1,18 +1,11 @@
 """
-    python src/training/cv_suite.py --only gbm                    # seconds
-    python src/training/cv_suite.py --only gnn_mut gnn_mut_pre    # GNN variants (10-15 min each)
-    python src/training/cv_suite.py --table                       # just print the table
-
-Variants
-  gbm / rf      gradient boosting / random forest on graph descriptors (baseline_gbm.py)
-  gnn_mut       GNN whose ddG head sees only the mutated residue (cannot memorise proteins)
-  gnn_mut_reg   same, smaller and more regularised
-  gnn_mut_pre   gnn_mut starting from the PDBbind pre-trained encoder
-
-Every run writes results/ddg_cv_predictions_<run>.csv; the table is computed from those files,
-so earlier runs (scratch, pretrained) are included automatically. Output also saved to
-results/cv_suite_summary.csv.
+Run:
+python src/training/cv_suite.py --only gbm                    # seconds
+python src/training/cv_suite.py --only gnn_mut gnn_mut_pre    # GNN variants (10-15 min each)
+python src/training/cv_suite.py --table                       # just print the table
+Output: results/cv_suite_summary.csv.
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -24,7 +17,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from training import baseline_gbm, train_ddg  # noqa: E402
-from training.common import load_graphs  # noqa: E402
+from training.common import apply_folds, load_graphs  # noqa: E402
 
 PRE = "results/checkpoints/pretrain_affinity.pt"
 GNN_CONFIGS = {
@@ -33,7 +26,8 @@ GNN_CONFIGS = {
                     "--lr", "5e-4", "--tag", "gnn_mut_reg"],
     "gnn_mut_pre": ["--readout", "mut", "--pretrained", PRE, "--tag", "gnn_mut_pre"],
 }
-ORDER = ["scratch", "pretrained", "gbm", "rf", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
+_BASE = ["scratch", "pretrained", "gbm", "rf", "gbm_wt", "rf_wt", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
+ORDER = _BASE + [r + "_hom" for r in _BASE]
 
 
 def summarise(run):
@@ -77,6 +71,8 @@ def main():
     ap.add_argument("--only", nargs="*", choices=["gbm"] + list(GNN_CONFIGS), default=None)
     ap.add_argument("--epochs", type=int, default=150)
     ap.add_argument("--patience", type=int, default=30)
+    ap.add_argument("--folds", default="uniprot", choices=["uniprot", "homology"],
+                    help="homology = stricter folds from make_homology_folds.py (runs get a _hom suffix)")
     ap.add_argument("--table", action="store_true", help="only print the comparison table")
     a = ap.parse_args()
     if not a.table:
@@ -84,13 +80,14 @@ def main():
         for name in todo:
             print(f"\n######## {name} ########", flush=True)
             if name == "gbm":
-                baseline_gbm.main()
+                baseline_gbm.main(a.folds)
                 continue
             args = train_ddg.parse_args(GNN_CONFIGS[name] + ["--cv", "--epochs", str(a.epochs),
-                                                              "--patience", str(a.patience)])
+                                                              "--patience", str(a.patience),
+                                                              "--folds", a.folds])
             torch.manual_seed(args.seed)
             np.random.seed(args.seed)
-            train_ddg.run_cv(load_graphs(train_ddg.GRAPHS), args, args.tag)
+            train_ddg.run_cv(apply_folds(load_graphs(train_ddg.GRAPHS), args.folds), args, args.tag)
     table()
 
 

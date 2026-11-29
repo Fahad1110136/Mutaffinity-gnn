@@ -1,9 +1,10 @@
 """
-    python src/training/pretrain.py --max-graphs 500 --epochs 3   # quick test
-    python src/training/pretrain.py                               # full run
-
+Run:
+python src/training/pretrain.py --max-graphs 500 --epochs 3   # quick test
+python src/training/pretrain.py                               # full run
 Output: results/checkpoints/pretrain_affinity.pt (used by train_ddg.py --pretrained)
 """
+
 import argparse
 import os
 import sys

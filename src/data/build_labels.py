@@ -1,11 +1,10 @@
 """
-Run from the project root:
-    python src/data/build_labels.py
-
-Outputs (data/processed/):
+Run: python src/data/build_labels.py
+Outputs:
     pdbbind_labels.csv   one row per PDBbind complex, affinity in molar and pAffinity
     platinum_ddg.csv     one row per Platinum measurement, with ddG (kcal/mol)
 """
+
 import re
 from pathlib import Path
 

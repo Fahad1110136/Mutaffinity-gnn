@@ -1,15 +1,8 @@
 """
-Tests, for every usable row, the assumptions the graph builder will rely on:
-  1. the mutated residue exists in the structure, with the expected amino acid
-     (wild-type residue in a WT structure, mutant residue in a mutant structure)
-  2. the ligand (HETATM, by 3-letter code) is present, and its bonds can be
-     recovered from the SMILES in the Platinum CSV (RDKit template matching)
-  3. how many residues fall inside 6 / 8 / 10 A of the ligand (pocket size)
-
-    python src/data/check_platinum_structures.py
-
+Run: python src/data/check_platinum_structures.py
 Output: data/processed/platinum_structure_qc.csv
 """
+
 import re
 from collections import defaultdict
 from pathlib import Path

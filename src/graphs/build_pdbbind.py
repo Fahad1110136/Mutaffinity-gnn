@@ -1,14 +1,10 @@
 """
-    python src/graphs/build_pdbbind.py --limit 200      # quick test
-    python src/graphs/build_pdbbind.py                  # all pretrain_ok complexes
-
-Uses every complex flagged `pretrain_ok` in data/processed/pdbbind_split.csv
-(exact Kd/Ki, pAffinity 2-12, not used by Platinum). The ligand comes from the
-PDBbind SDF (real bond orders); the protein is cropped to 16 A around it.
-Complexes with a ligand over 80 heavy atoms (large peptides) are skipped.
-
-Writes: data/processed/graphs/pdbbind_graphs.pt, pdbbind_graphs_index.csv
+Run:
+python src/graphs/build_pdbbind.py --limit 200      # quick test
+python src/graphs/build_pdbbind.py                  # all pretrain_ok complexes
+Outputs: data/processed/graphs/pdbbind_graphs.pt, pdbbind_graphs_index.csv
 """
+
 import argparse
 import os
 import sys

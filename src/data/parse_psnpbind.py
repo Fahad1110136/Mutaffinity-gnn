@@ -1,19 +1,13 @@
 """
-Nothing is extracted to disk: each target .tar.gz is read once, in order.
-
-    python src/data/parse_psnpbind.py --targets 1owh   # quick test on one archive
-    python src/data/parse_psnpbind.py                  # all 26 archives (resumable)
-    python src/data/parse_psnpbind.py --merge-only     # just rebuild the final tables
-
-Per target, written to data/interim/psnpbind/:
-    <target>_scores.csv     variant, ligand, vina_score      (best pose, kcal/mol)
-    <target>_variants.csv   variant, n_mutations, mutations  (derived from structures)
-
-Final tables, written to data/processed/:
-    psnpbind_scores.csv     every (target, variant, ligand) docking score
-    psnpbind_ddg.csv        variant-vs-WT pairs: ddg_vina = score_variant - score_WT
-                            (kcal/mol, positive = weaker predicted binding)
+Run:
+python src/data/parse_psnpbind.py --targets 1owh   # quick test on one archive
+python src/data/parse_psnpbind.py                  # all 26 archives (resumable)
+python src/data/parse_psnpbind.py --merge-only     # just rebuild the final tables
+Output:
+psnpbind_scores.csv     every (target, variant, ligand) docking score
+psnpbind_ddg.csv        variant-vs-WT pairs: ddg_vina = score_variant - score_WT
 """
+
 import argparse
 import re
 import tarfile

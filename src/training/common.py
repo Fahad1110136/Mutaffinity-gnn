@@ -1,4 +1,3 @@
-"""Shared helpers for the training scripts."""
 import numpy as np
 import torch
 from scipy.stats import pearsonr, spearmanr
@@ -10,6 +9,29 @@ def load_graphs(path):
         if "mut_index" in g:
             del g.mut_index
     return graphs
+
+
+def apply_folds(graphs, mode):
+    """mode 'homology': override cv_fold / group with the sequence-homology clusters
+    (data/processed/platinum_folds.csv, from make_homology_folds.py). Returns the kept graphs."""
+    if mode != "homology":
+        return graphs
+    import pandas as pd
+    from pathlib import Path
+    f = Path(__file__).resolve().parents[2] / "data" / "processed" / "platinum_folds.csv"
+    if not f.exists():
+        raise SystemExit("run src/data/make_homology_folds.py first")
+    df = pd.read_csv(f).set_index("row")
+    keep = []
+    for g in graphs:
+        r = int(g.row)
+        if r in df.index:
+            g.cv_fold = int(df.loc[r, "fold_homology"])
+            g.group = f"C{int(df.loc[r, 'cluster'])}"
+            keep.append(g)
+    print(f"homology folds: kept {len(keep)}/{len(graphs)} graphs in "
+          f"{len({g.group for g in keep})} clusters")
+    return keep
 
 
 def metrics(y, p):
