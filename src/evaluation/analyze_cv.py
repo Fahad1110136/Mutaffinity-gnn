@@ -1,5 +1,5 @@
 """
-Run: python src/evaluation/analyze_cv.py
+Run:python src/evaluation/analyze_cv.py
 Outputs: results/evaluation_summary.csv, results/figures/cv_evaluation.png
 """
 
@@ -12,15 +12,25 @@ from sklearn.metrics import roc_auc_score, roc_curve
 
 ROOT = Path(__file__).resolve().parents[2]
 RES = ROOT / "results"
-BASE_RUNS = ["scratch", "pretrained", "gbm", "rf", "gbm_wt", "rf_wt", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
+BASE_RUNS = ["scratch", "pretrained", "gbm", "rf", "gbm_wtonly", "lin_wtonly", "gbm_wt", "rf_wt", "gbm_wtpred", "rf_wtpred", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
 BASE_ENSEMBLE = ["gbm", "rf", "gnn_mut", "gnn_mut_reg"]
 RUNS, ENSEMBLE, SUFFIX = BASE_RUNS, BASE_ENSEMBLE, ""
 N_BOOT = 500
 
 
+_LIG = None
+
+
 def load(run):
+    global _LIG
     f = RES / f"ddg_cv_predictions_{run}.csv"
-    return pd.read_csv(f) if f.exists() else None
+    if not f.exists():
+        return None
+    df = pd.read_csv(f)
+    if _LIG is None:
+        _LIG = pd.read_csv(ROOT / "data" / "processed" / "platinum_split.csv")["ligand_id"].astype(str)
+    df["complex"] = df["group"].astype(str) + "|" + _LIG.loc[df["row"]].to_numpy()   # protein cluster + ligand
+    return df
 
 
 def within_pearson(g, y, p, min_n=5):
@@ -45,6 +55,7 @@ def stats(df):
         "pearson": pearsonr(y, p)[0] if p.std() > 1e-9 else np.nan,
         "spearman": spearmanr(y, p)[0],
         "within_pearson": within_pearson(g, y, p),
+        "within_complex_r": within_pearson(df["complex"].to_numpy(), y, p),
         "auroc_0.5": auroc(y, p, 0.5),
         "auroc_1.0": auroc(y, p, 1.0),
     }
@@ -78,7 +89,8 @@ def main():
     if len(parts) >= 2:
         allp = pd.concat(parts)
         ens = allp.groupby("row").agg(y_true=("y_true", "first"), group=("group", "first"),
-                                      fold=("fold", "first"), y_pred=("y_pred", "mean")).reset_index()
+                                      fold=("fold", "first"), y_pred=("y_pred", "mean"),
+                                      complex=("complex", "first")).reset_index()
         runs["ensemble"] = ens
         print(f"ensemble = equal-weight mean of: {[r for r in ENSEMBLE if r in runs]}")
 
@@ -87,19 +99,23 @@ def main():
           f"destabilising (ddG>0.5): {(base['y_true'] > 0.5).mean():.0%}, "
           f"(ddG>1.0): {(base['y_true'] > 1.0).mean():.0%}\n")
 
-    keys = ["pearson", "within_pearson", "auroc_0.5", "auroc_1.0"]
+    keys = ["pearson", "within_pearson", "within_complex_r", "auroc_0.5", "auroc_1.0"]
     rows = []
-    print(f"{'run':12s} {'Pearson [95% CI]':>22s} {'within-protein r':>18s} {'AUROC>0.5':>10s} {'AUROC>1.0 [95% CI]':>24s}")
+    print(f"{'run':16s} {'Pearson [95% CI]':>20s} {'within-protein r':>18s} {'within-COMPLEX r':>20s} {'AUROC>1.0 [95% CI]':>22s}")
     for name, df in runs.items():
         s, ci = stats(df), bootstrap_ci(df, keys)
         rows.append({"run": name, **s, **{f"{k}_lo": ci[k][0] for k in keys},
                      **{f"{k}_hi": ci[k][1] for k in keys}})
-        print(f"{name:12s} {s['pearson']:7.3f} [{ci['pearson'][0]:5.2f},{ci['pearson'][1]:5.2f}]"
-              f" {s['within_pearson']:9.3f} [{ci['within_pearson'][0]:5.2f},{ci['within_pearson'][1]:5.2f}]"
-              f" {s['auroc_0.5']:8.3f} {s['auroc_1.0']:9.3f} [{ci['auroc_1.0'][0]:5.2f},{ci['auroc_1.0'][1]:5.2f}]")
+        def f(v, k):
+            return "   n/a (constant within complex)" if np.isnan(v) else f"{v:6.3f} [{ci[k][0]:5.2f},{ci[k][1]:5.2f}]"
+        print(f"{name:16s} {s['pearson']:6.3f} [{ci['pearson'][0]:5.2f},{ci['pearson'][1]:5.2f}]"
+              f"  {s['within_pearson']:6.3f} [{ci['within_pearson'][0]:5.2f},{ci['within_pearson'][1]:5.2f}]"
+              f"  {f(s['within_complex_r'], 'within_complex_r')}"
+              f"  {s['auroc_1.0']:6.3f} [{ci['auroc_1.0'][0]:5.2f},{ci['auroc_1.0'][1]:5.2f}]")
     pd.DataFrame(rows).to_csv(RES / f"evaluation_summary{SUFFIX}.csv", index=False)
-    print("\nAUROC 0.5 = chance. Pooled Pearson mixes protein-level offsets with mutation effects;"
-          " within-protein r removes them.")
+    print("\nAUROC 0.5 = chance. Pooled Pearson mixes protein- and ligand-level offsets with mutation effects.\n"
+          "within-protein r removes protein offsets only; within-COMPLEX r (same protein cluster AND ligand)\n"
+          "removes both, so it measures whether a model ranks MUTATIONS correctly inside one complex.")
 
     # figure: predicted vs experimental, and ROC for resistance-like (ddG > 1) mutations
     import matplotlib

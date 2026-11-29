@@ -26,7 +26,7 @@ GNN_CONFIGS = {
                     "--lr", "5e-4", "--tag", "gnn_mut_reg"],
     "gnn_mut_pre": ["--readout", "mut", "--pretrained", PRE, "--tag", "gnn_mut_pre"],
 }
-_BASE = ["scratch", "pretrained", "gbm", "rf", "gbm_wt", "rf_wt", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
+_BASE = ["scratch", "pretrained", "gbm", "rf", "gbm_wtonly", "lin_wtonly", "gbm_wt", "rf_wt", "gbm_wtpred", "rf_wtpred", "gnn_mut", "gnn_mut_reg", "gnn_mut_pre"]
 ORDER = _BASE + [r + "_hom" for r in _BASE]
 
 
